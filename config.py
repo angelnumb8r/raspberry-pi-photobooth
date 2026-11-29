@@ -43,9 +43,6 @@ OUTPUT_DIR = "output"            # 가상 프린터가 인쇄용 이미지를 �
 GPIO_BUTTON_PIN = 17             # BCM 번호
 BUTTON_PULL_UP = False           # 눌렀을 때 값이 반대로 나오면 True/False를 바꿔 본다
 
-# ---- 화면 테마 ----
-THEME = "mono"                   # "mono"(블랙·차콜·실버) / "christmas"(브라운+버건디) / "pastel"(하늘색+분홍)
-
 # ---- 이 기기만의 설정 (저장소에 올리지 않는 config_local.py) ----
 # 카메라 방향, 프린터 ID처럼 기기마다 다른 값은 config_local.py에 적는다. 파일이 없으면 무시된다.
 # 예) RPICAM_EXTRA_ARGS = ["--rotation", "180"]   # CSI 카메라가 거꾸로 달려 있을 때
