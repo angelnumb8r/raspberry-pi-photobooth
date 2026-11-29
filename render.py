@@ -6,6 +6,9 @@
 확대된 화면 위에 직접 덮는다.
 
 입력 좌표는 hit_test()가 같은 배치표(아래 BOX_*)로 해석한다 -> 그림과 터치 영역이 어긋나지 않는다.
+
+Figma 디자인(초기, 선택, 인쇄 화면)의 이미지는 assets/ui/에 있다. 파일이 없으면 코드로 그린 예전 모양으로 대체된다.
+위치 값은 Figma의 800x480 프레임 좌표를 그대로 옮긴 것이다.
 """
 import math
 import os
@@ -19,8 +22,11 @@ from booth import EJECT_DEVELOP, EJECT_SLIDE, EJECT_TOTAL, State
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_PATH = os.path.join(HERE, "assets", "fonts", "PressStart2P-Regular.ttf")   # SIL OFL 1.1 (같은 폴더의 OFL.txt)
+FONT_BITCOUNT = os.path.join(HERE, "assets", "fonts", "BitcountGridSingle.ttf")  # SIL OFL 1.1 (OFL_Bitcount.txt)
+UI_DIR = os.path.join(HERE, "assets", "ui")
 
 BASE_W, BASE_H = 800, 480
+HEADER_H = 52
 
 # ---- 색: 검정/차콜/실버 + 표시등용 색 몇 개 ----
 BG = (12, 13, 15)
@@ -42,24 +48,74 @@ PHOTO_BOX = (40, 64, 520, 424)                       # 480x360 (카메라 4:3)
 BOX_CHIPS = {name: (548, 84 + i * 44, 784, 120 + i * 44) for i, name in enumerate(FILTER_ORDER)}
 BOX_SHUTTER = (548, 292, 784, 352)
 BOX_BACK_LIVE = (548, 364, 784, 404)
-BOX_CARD = {1: (120, 120, 380, 360), 4: (420, 120, 680, 360)}
-BOX_BACK_SELECT = (320, 392, 480, 432)
-SLOT = (240, 60, 560, 70)                            # 배출구 (가로 320)
-STRIP_MAX = (240, 300)                               # 스트립이 그려지는 최대 크기
-STRIP_TOP = SLOT[1] + 4
+# 초기 화면 (Figma 01 Home)
+POS_HOME = {"home_camera": (215, 76), "home_title": (190, 249), "home_subtitle": (346, 332), "btn_start": (210, 363)}
+# 선택 화면 (Figma 02 Select mode)
+BOX_CARD = {1: (32, 121, 388, 345), 4: (412, 121, 768, 345)}
+BOX_SELECT_BTN = (210, 355, 590, 449)
+POS_SELECT_TITLE = (32, 80)
+# 인쇄 화면 (Figma 03 Print)
+SLOT = (321, 102, 474, 152)                          # 배출구 판 이미지 자리
+STRIP_TOP = 124                                      # 스트립이 나오는 구멍의 높이
+STRIP_MAX = (160, 296)                               # 스트립이 그려지는 최대 크기
 
 _fonts = {}
 
 
-def _font(px):
+def _font(px, path=FONT_PATH):
     """픽셀 폰트는 8의 배수 크기에서 가장 선명하다. 폰트 파일이 없으면 기본 글꼴로 대체."""
     px = max(4, int(px))
-    if px not in _fonts:
+    key = (path, px)
+    if key not in _fonts:
         try:
-            _fonts[px] = ImageFont.truetype(FONT_PATH, px)
+            _fonts[key] = ImageFont.truetype(path, px)
         except OSError:
-            _fonts[px] = ImageFont.load_default(px)
-    return _fonts[px]
+            _fonts[key] = ImageFont.load_default(px)
+    return _fonts[key]
+
+
+def _bfont(px):
+    """Figma 디자인의 머리띠·로그 글꼴(Bitcount Grid Single). 없으면 기존 픽셀 폰트."""
+    return _font(px, FONT_BITCOUNT if os.path.exists(FONT_BITCOUNT) else FONT_PATH)
+
+
+_tcache = {}
+
+
+def _btext(d, xy, s, px, fill, anchor="la"):
+    """Bitcount 글자를 그린다. 이 글꼴은 그리는 데 시간이 걸려서(가변 글꼴), 같은 글자는 한 번 그린 이미지를 다시 쓴다."""
+    key = (s, px, fill, anchor)
+    if key not in _tcache:
+        f = _bfont(px)
+        l, t, r, b = f.getbbox(s, anchor=anchor)
+        im = Image.new("RGBA", (max(1, r - l), max(1, b - t)), (0, 0, 0, 0))
+        ImageDraw.Draw(im).text((-l, -t), s, font=f, fill=fill, anchor=anchor)
+        _tcache[key] = (im, l, t, r - l)
+    im, l, t, w = _tcache[key]
+    d._image.paste(im, (int(xy[0] + l), int(xy[1] + t)), im)
+    return w
+
+
+_ui = {}
+
+
+def _asset(name):
+    """assets/ui/<name>.png를 한 번만 읽어 둔다. 없으면 None."""
+    if name not in _ui:
+        try:
+            _ui[name] = Image.open(os.path.join(UI_DIR, name + ".png")).convert("RGBA")
+        except OSError:
+            _ui[name] = None
+    return _ui[name]
+
+
+def _paste(d, name, xy):
+    """이미지를 투명도 그대로 붙인다. 파일이 없으면 False를 돌려줘서 코드 그림으로 대체하게 한다."""
+    im = _asset(name)
+    if im is None:
+        return False
+    d._image.paste(im, xy, im)
+    return True
 
 
 def _inside(box, x, y):
@@ -78,8 +134,8 @@ def hit_test(x, y, size, state):
         for mode, box in BOX_CARD.items():
             if _inside(box, bx, by):
                 return ("mode", mode)
-        if _inside(BOX_BACK_SELECT, bx, by):
-            return ("back",)
+        if _inside(BOX_SELECT_BTN, bx, by):
+            return ("primary",)
     if state is State.LIVE:
         for name, box in BOX_CHIPS.items():
             if _inside(box, bx, by):
@@ -102,8 +158,8 @@ def _background():
         for gx in range(0, BASE_W, 20):                     # 희미한 점 격자
             for gy in range(0, BASE_H, 20):
                 d.point((gx, gy), fill=BG_DOT)
-        d.rectangle((0, 0, BASE_W, 40), fill=PANEL)
-        d.line((0, 40, BASE_W, 40), fill=LINE)
+        d.rectangle((0, 0, BASE_W, HEADER_H), fill=PANEL)
+        d.rectangle((0, HEADER_H - 2, BASE_W, HEADER_H - 1), fill=LINE)
         _bg_cache["bg"] = img
     return _bg_cache["bg"].copy()
 
@@ -152,7 +208,7 @@ def _blink(t, hz=2.0):
 
 # ---- 배경 별: 천천히 떠다니며 반짝인다 (☆ 글자는 폰트에 없어서 픽셀 도형으로 직접 그린다) ----
 STAR_COUNT = 30
-STAR_AREA = (0, 48, BASE_W, 432)                     # 머리띠와 아래 로그 글자 줄은 피한다
+STAR_AREA = (0, HEADER_H + 8, BASE_W, 432)                     # 머리띠와 아래 로그 글자 줄은 피한다
 STAR_SHAPE = ("...#...",
               "..#.#..",
               "###.###",
@@ -191,15 +247,24 @@ def _draw_stars(d, clock):
             d.point((x, y), fill=color)
 
 
+HEADER_TITLE = {State.HOME: "@Raspberry-Pi team", State.SELECT: "PHOTOBOOTH // SELECT MODE",
+                State.LIVE: "PHOTOBOOTH // LIVE", State.COUNTDOWN: "PHOTOBOOTH // SHOOT",
+                State.FLASH: "PHOTOBOOTH // SHOOT", State.INTERVAL: "PHOTOBOOTH // SHOOT",
+                State.EJECT: "PHOTOBOOTH // PRINT ...", State.DONE: "PHOTOBOOTH // PRINT ..."}
+
+
 def _header(d, frame):
-    _text(d, (16, 16), "PHOTOBOOTH // MONO", 8, SILVER)
+    """머리띠: 왼쪽은 화면 제목, 오른쪽은 장치 상태(초기 화면에는 없음). Figma Header 컴포넌트와 같은 배치."""
+    cy = HEADER_H // 2 - 1
+    _btext(d, (24, cy), HEADER_TITLE.get(frame.state, "PHOTOBOOTH"), 30, TEXT, "lm")
+    if frame.state is State.HOME:
+        return
     dev = frame.devices or {}
     items = (("CAM", dev.get("camera_ok")), ("HAND", dev.get("hand_ok")), ("PRN", dev.get("printer_ok")))
-    x = BASE_W - 16
+    x = BASE_W - 24
     for name, ok in reversed(items):
         label = f"{name}:{'OK' if ok else ('VIRT' if name == 'PRN' else 'OFF')}"
-        _text(d, (x, 16), label, 8, TEXT if ok else DIM, "ra")
-        x -= len(label) * 8 + 16
+        x -= _btext(d, (x, cy), label, 15, SILVER if ok else DIM, "rm") + 8
 
 
 def _footer(d, frame, lines):
@@ -214,13 +279,17 @@ def _footer(d, frame, lines):
 
 # ---------------------------------------------------------------- 화면별
 def _draw_home(d, frame, t):
-    _camera_icon(d, 400, 150, 1.3)
-    _text(d, (400, 250), "PHOTOBOOTH", 48, TEXT, "mm")
-    d.line((200, 290, 600, 290), fill=LINE)
-    _text(d, (400, 316), "SYSTEM READY" + ("_" if _blink(t, 1.0) else " "), 16, SILVER, "mm")
-    if _blink(t, 1.0):
-        _text(d, (400, 386), "TOUCH TO START", 16, TEXT, "mm")
-    _footer(d, frame, ["BOOT OK", "WAITING FOR INPUT"])
+    """Figma 01 Home: 카메라 사진, 제목, 부제, touch to start 버튼. 파일이 없는 요소만 코드로 그린다."""
+    if not _paste(d, "home_camera", POS_HOME["home_camera"]):
+        _camera_icon(d, 400, 150, 1.3)
+    if not _paste(d, "home_title", POS_HOME["home_title"]):
+        _text(d, (400, 285), "PHOTOBOOTH", 48, TEXT, "mm")
+    if not _paste(d, "home_subtitle", POS_HOME["home_subtitle"]):
+        _text(d, (400, 340), "MAKE YOUR PHOTO", 8, SILVER, "mm")
+    if not _paste(d, "btn_start", POS_HOME["btn_start"]):
+        _button(d, (210, 371, 590, 447), "TOUCH TO START", px=16)
+    if frame.notice:
+        _footer(d, frame, [])
 
 
 def _strip_icon(d, box, n, active):
@@ -236,18 +305,23 @@ def _strip_icon(d, box, n, active):
 
 
 def _draw_select(d, frame, t):
-    _text(d, (400, 84), "SELECT MODE", 16, TEXT, "mm")
-    labels = {1: ("1 CUT", "SINGLE PHOTO"), 4: ("4 CUT", "PHOTO STRIP")}
+    """Figma 02 Select mode: 카드를 눌러 고르고(테두리 강조), select 버튼으로 넘어간다."""
+    if not _paste(d, "select_title", POS_SELECT_TITLE):
+        _text(d, (32, 96), "PLEASE CHOOSE PHOTO TYPE", 16, TEXT, "lm")
+    labels = {1: "1 PHOTO", 4: "4 PHOTO"}
     for mode, box in BOX_CARD.items():
         active = frame.mode == mode
-        d.rectangle(box, fill=PANEL, outline=SILVER if active else LINE, width=2)
-        if active:
-            _brackets(d, box, TEXT)
-        _strip_icon(d, (box[0] + 40, box[1] + 24, box[2] - 40, box[1] + 150), mode, active)
-        _text(d, ((box[0] + box[2]) // 2, box[1] + 182), labels[mode][0], 24, TEXT, "mm")
-        _text(d, ((box[0] + box[2]) // 2, box[1] + 216), labels[mode][1], 8, DIM, "mm")
-    _button(d, BOX_BACK_SELECT, "BACK")
-    _footer(d, frame, ["MODE SELECT", f"CURRENT: {frame.mode} CUT"])
+        if not _paste(d, f"card_{mode}cut", box[:2]):
+            d.rectangle(box, fill=PANEL, outline=LINE, width=2)
+            _strip_icon(d, (box[0] + 110, box[1] + 30, box[2] - 110, box[1] + 130), mode, active)
+            _text(d, ((box[0] + box[2]) // 2, box[1] + 180), labels[mode], 16, TEXT, "mm")
+        if active:                                       # 고른 카드: 밝은 테두리 + 모서리 꺾쇠
+            d.rectangle(box, outline=SILVER, width=2)
+            _brackets(d, (box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4), TEXT, 16)
+    if not _paste(d, "btn_select", BOX_SELECT_BTN[:2]):
+        _button(d, (BOX_SELECT_BTN[0], BOX_SELECT_BTN[1] + 8, BOX_SELECT_BTN[2], BOX_SELECT_BTN[3] - 8), "SELECT", px=16)
+    if frame.notice:
+        _footer(d, frame, [])
 
 
 def _draw_right_live(d, frame):
@@ -328,8 +402,9 @@ def _draw_eject(d, frame, t):
     done = frame.state is State.DONE
     tt = EJECT_TOTAL if done else t
     steps = _strip_steps(frame.strip) if frame.strip is not None else None
-    d.rectangle(SLOT, fill=BG, outline=SILVER, width=2)
-    d.rectangle((SLOT[0] - 24, SLOT[1] - 8, SLOT[2] + 24, SLOT[1]), fill=PANEL, outline=LINE)
+    if not _paste(d, "slot", SLOT[:2]):                      # Figma 03 Print의 배출구 판
+        d.rectangle(SLOT, fill=PANEL, outline=SILVER, width=2)
+        d.rectangle((SLOT[0] + 10, STRIP_TOP - 3, SLOT[2] - 10, STRIP_TOP), fill=BG)
 
     if steps:
         dev_p = 1.0 if done else min(1.0, max(0.0, (tt - 0.5) / EJECT_DEVELOP))
@@ -337,7 +412,7 @@ def _draw_eject(d, frame, t):
         slide = 1.0 if done else _spring(min(tt, EJECT_SLIDE + 0.5))
         h = img.height
         bottom = STRIP_TOP + h * slide                       # 맨 아래 끝(먼저 나오는 쪽)의 위치
-        x = (BASE_W - img.width) // 2
+        x = (SLOT[0] + SLOT[2]) // 2 - img.width // 2
         top = bottom - h
         clip_y = STRIP_TOP                                   # 배출구 아래쪽만 보이게 자른다
         crop_from = max(0, int(clip_y - top))
@@ -354,33 +429,31 @@ def _draw_eject(d, frame, t):
                 ang = rnd.uniform(math.pi * 0.05, math.pi * 0.95)
                 sp = rnd.uniform(60, 190)
                 px = 400 + rnd.uniform(-130, 130) + math.cos(ang) * sp * age * (1 if rnd.random() < .5 else -1)
-                py = SLOT[3] + 2 + math.sin(ang) * sp * age + 140 * age * age
+                py = SLOT[3] - 10 + math.sin(ang) * sp * age + 140 * age * age
                 if py < BASE_H - 40:
                     c = TEXT if age < 0.35 else SILVER
                     d.rectangle((px, py, px + 2, py + 2), fill=c)
 
-    # 왼쪽: 기계 로그 / 오른쪽: 표시등
-    log = [("PRINT JOB START", 0.0), ("1-BIT DITHER OK", 0.3), ("EJECT STRIP", 0.6),
-           ("DEVELOPING", 1.2), ("COMPLETE", EJECT_SLIDE + EJECT_DEVELOP)]
-    y = 100
-    for line, at in log:
+    # 왼쪽: 기계 로그 (Figma print_log: x=32, 줄 간격 28, 세로 가운데) / 오른쪽: 표시등 (Figma led_ready)
+    log = [("PRINT JOB START", 0.0), ("EJECT STRIP", 0.6), ("COMPLETE", EJECT_SLIDE + EJECT_DEVELOP)]
+    for i, (line, at) in enumerate(log):
         if tt >= at:
-            _text(d, (24, y), "> " + line, 8, TEXT if line == "COMPLETE" else SILVER)
-            y += 20
+            _btext(d, (32, 225 + i * 28), "> " + line, 15, SILVER, "lm")
     complete = done or tt >= EJECT_SLIDE + EJECT_DEVELOP
     if complete:
-        _led(d, 640, 110, LED_OK)
-        _text(d, (660, 106), "READY", 8, LED_OK)
+        d.rectangle((617, 249, 624, 256), fill=LED_OK)
+        _btext(d, (637, 253), "READY", 25, TEXT, "lm")
     else:
-        _led(d, 640, 110, LED_BUSY, on=_blink(tt, 4.0))
-        _text(d, (660, 106), "PRINTING", 8, LED_BUSY)
+        if _blink(tt, 4.0):
+            d.rectangle((617, 249, 624, 256), fill=LED_BUSY)
+        _btext(d, (637, 253), "PRINTING", 25, TEXT, "lm")
 
 
 def _draw_done(d, frame, t):
     _draw_eject(d, frame, t)
-    _text(d, (400, 400), "TAKE YOUR PHOTO", 16, TEXT, "mm")
+    _btext(d, (664, 300), "TAKE YOUR PHOTO", 15, SILVER, "mm")
     if _blink(t, 1.0):
-        _text(d, (400, 430), "TOUCH TO FINISH", 8, SILVER, "mm")
+        _btext(d, (664, 326), "TOUCH TO FINISH", 15, DIM, "mm")
 
 
 # ---------------------------------------------------------------- 합치기
@@ -408,10 +481,10 @@ def _base(frame, t, clock=0.0):
         _footer(d, frame, log)
     elif s is State.EJECT:
         _draw_eject(d, frame, t)
-        _footer(d, frame, ["EJECT STRIP", "DO NOT TOUCH"])
+        _footer(d, frame, [])                                # 알림(오류)이 있을 때만 표시
     elif s is State.DONE:
         _draw_done(d, frame, t)
-        _footer(d, frame, ["PRINT COMPLETE", "RETURN TO HOME ON TOUCH"])
+        _footer(d, frame, [])
     return img
 
 
@@ -427,7 +500,7 @@ def render(frame, size, t=None):
     ox, oy = (w - tw) // 2, (h - th) // 2
     canvas = Image.new("RGB", (w, h), BG)
     cd = ImageDraw.Draw(canvas)
-    cd.rectangle((0, 0, w, oy + int(40 * scale)), fill=PANEL)                  # 비율이 달라도 머리띠는 끝까지
+    cd.rectangle((0, 0, w, oy + int(HEADER_H * scale)), fill=PANEL)            # 비율이 달라도 머리띠는 끝까지
     canvas.paste(base.resize((tw, th), Image.NEAREST), (ox, oy))
 
     if frame.image is not None and frame.state in (State.LIVE, State.COUNTDOWN, State.FLASH, State.INTERVAL):

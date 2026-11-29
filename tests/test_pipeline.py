@@ -108,10 +108,13 @@ def test_state_machine():
     t = 100.0
     f = booth.tick(t)
     assert f.state is State.HOME
-    # 홈에서 아무 데나 누르면 선택 화면, 1컷/4컷 중 고르면 촬영 대기(LIVE)
+    # 홈에서 아무 데나 누르면 선택 화면, 카드로 1컷/4컷을 고르고 select 버튼을 누르면 촬영 대기(LIVE)
     booth.handle(("primary",), t)
     assert booth.state is State.SELECT
+    booth.handle(("mode", 1), t)
+    assert booth.state is State.SELECT and booth.mode == 1, "카드만 눌렀을 때는 선택 화면에 남아야 함"
     booth.handle(("mode", 4), t)
+    booth.handle(("primary",), t)
     assert booth.state is State.LIVE and booth.mode == 4
     # 필터: 손가락 2개 -> 안정화 후 cat, 터치로 고른 필터는 손이 안 보여도 유지
     gest.fingers = 2
@@ -154,7 +157,7 @@ def test_state_machine():
     booth.handle(("primary",), t)
     assert booth.state is State.HOME and booth._shots == [] and booth._strip is None
     # 완료 화면을 그냥 두면 자동으로 홈으로
-    booth.handle(("primary",), t); booth.handle(("mode", 1), t); booth.handle(("primary",), t)
+    booth.handle(("primary",), t); booth.handle(("mode", 1), t); booth.handle(("primary",), t); booth.handle(("primary",), t)
     f, t = run_until(booth, t, lambda f: f.state is State.DONE)
     assert f.mode == 1 and f.strip.height < f.strip.width * 1.5
     f, t = run_until(booth, t, lambda f: f.state is State.HOME, limit=config.DONE_SECONDS + 2)
@@ -165,7 +168,7 @@ def test_state_machine():
         def print_image(self, img): raise RuntimeError("no paper")
     booth2 = Booth(cam, btn, BadPrinter(), gest, FilterBank())
     booth2.mode = 1
-    booth2.handle(("primary",), t); booth2.handle(("mode", 1), t); booth2.handle(("primary",), t)
+    booth2.handle(("primary",), t); booth2.handle(("mode", 1), t); booth2.handle(("primary",), t); booth2.handle(("primary",), t)
     f, t = run_until(booth2, t, lambda f: f.state is State.DONE)
     assert "PRINTER ERROR" in f.notice, f.notice
     print("PASS state machine: HOME->SELECT->LIVE->(COUNTDOWN->FLASH->INTERVAL)x4->EJECT->DONE->HOME, "
@@ -180,7 +183,8 @@ def test_hit_test():
     assert hit_test(*px(400, 240), size, State.HOME) == ("primary",)
     assert hit_test(*px(250, 240), size, State.SELECT) == ("mode", 1)
     assert hit_test(*px(550, 240), size, State.SELECT) == ("mode", 4)
-    assert hit_test(*px(400, 410), size, State.SELECT) == ("back",)
+    assert hit_test(*px(400, 400), size, State.SELECT) == ("primary",)      # select 버튼
+    assert hit_test(*px(400, 100), size, State.SELECT) is None
     assert hit_test(*px(660, 140), size, State.LIVE) == ("filter", "contrast")
     assert hit_test(*px(660, 320), size, State.LIVE) == ("primary",)
     assert hit_test(*px(660, 384), size, State.LIVE) == ("back",)
@@ -188,7 +192,7 @@ def test_hit_test():
     assert hit_test(*px(660, 320), size, State.COUNTDOWN) is None     # 촬영 중에는 터치 무시
     assert hit_test(*px(660, 320), size, State.EJECT) is None
     assert hit_test(*px(400, 240), size, State.DONE) == ("primary",)
-    print("PASS hit_test (1280x720 가로 여백 포함 11 cases)")
+    print("PASS hit_test (1280x720 가로 여백 포함 12 cases)")
 
 
 def test_render():
@@ -200,8 +204,8 @@ def test_render():
     def snap(name, f):
         render(f, (800, 480)).save(f"output/screen_{name}.png"); saved[name] = f
     snap("home", booth.tick(t))
-    booth.handle(("primary",), t); snap("select", booth.tick(t))
-    booth.handle(("mode", 4), t); snap("live", booth.tick(t))
+    booth.handle(("primary",), t); booth.handle(("mode", 4), t); snap("select", booth.tick(t))
+    booth.handle(("primary",), t); snap("live", booth.tick(t))
     booth.handle(("primary",), t)
     for _ in range(10): f = booth.tick(t); t += 0.05
     snap("countdown", f)

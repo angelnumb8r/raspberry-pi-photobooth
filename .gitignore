@@ -15,3 +15,6 @@ models/*.task
 
 # 이 기기만의 설정(카메라 방향 등). 기기마다 달라서 올리지 않음
 config_local.py
+
+# 초기 화면 카메라 사진(외부 제품 사진, 사용 권한 없음). 각 기기에 따로 복사해서 씀
+assets/ui/home_camera.png

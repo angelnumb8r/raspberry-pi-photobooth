@@ -1,6 +1,6 @@
 """포토부스의 동작 순서(상태 머신). 화면(창)과 분리해서 순서 로직만 담당한다.
 
-HOME(초기) -> SELECT(1컷/4컷 선택) -> LIVE(미리보기, 필터 선택)
+HOME(초기) -> SELECT(1컷/4컷 카드 선택 후 select 버튼) -> LIVE(미리보기, 필터 선택)
   -> [COUNTDOWN(3,2,1) -> FLASH(촬영) -> INTERVAL(다음 컷 준비)] x 컷 수
   -> EJECT(인쇄 + 배출 연출) -> DONE(완료) -> HOME
 
@@ -165,8 +165,8 @@ class Booth:
                 self._clear_session()
                 self._go(State.HOME, now)
         elif kind == "mode" and s is State.SELECT and action[1] in MODES:
-            self.mode = action[1]
-            self._go(State.LIVE, now)
+            self.mode = action[1]                            # 카드는 고르기만 하고, select 버튼(primary)으로 넘어간다
+            self._t0 = now
         elif kind == "filter" and s is State.LIVE and action[1] in config.FILTER_LABELS:
             self.filter_name = action[1]
             self._t0 = now                                   # 조작이 있었으니 대기 시간 초기화
