@@ -96,6 +96,85 @@ def _btext(d, xy, s, px, fill, anchor="la"):
     return w
 
 
+def _share_mode():
+    return getattr(config, "OUTPUT_MODE", "share") == "share"
+
+
+_qr_cache = {}
+
+
+def _qr_version(text):
+    """text를 담는 데 필요한 가장 작은 QR 버전(버전이 클수록 점이 많다)."""
+    try:
+        import qrcode
+    except ImportError:
+        return None
+    q = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_L)
+    q.add_data(text)
+    q.make(fit=True)
+    return q.version
+
+
+def _qr(text, px, version=None):
+    """text를 담은 QR 이미지(검정 점, 흰 바탕, 여백 포함)를 px 이하 크기로 만든다.
+
+    점 하나를 정수 배로만 키운다. 소수 배로 키우면 점 크기가 들쭉날쭉해져 휴대폰이 잘 읽지 못한다.
+    version을 주면 그 버전(점 개수)으로 만든다. 두 QR의 버전을 같게 하면 크기도 같아진다.
+    """
+    key = (text, px, version)
+    if key not in _qr_cache:
+        try:
+            import qrcode
+        except ImportError:
+            _qr_cache[key] = None
+            return None
+        q = qrcode.QRCode(version=version, border=2, box_size=1,
+                          error_correction=qrcode.constants.ERROR_CORRECT_L)   # L: 점 수가 적어 같은 크기에서 점이 커진다(화면 표시라 손상 걱정이 적음)
+        q.add_data(text)
+        q.make(fit=version is None)
+        im = q.make_image(fill_color="black", back_color="white").convert("RGB")
+        k = max(1, px // im.width)
+        _qr_cache[key] = im.resize((im.width * k, im.height * k), Image.NEAREST)
+    return _qr_cache[key]
+
+
+SHARE_X = 664                                             # 오른쪽 열 가운데: 1. 와이파이 -> 2. 사진 QR을 위에서 아래로
+SHARE_QR_PX = 135                                         # 두 QR의 크기 (같은 버전이므로 같은 크기로 그려진다)
+
+
+def _draw_share_steps(d, frame, ready):
+    """완료 화면 오른쪽 열에 휴대폰으로 사진을 받는 순서를 위에서 아래로 보여 준다.
+
+    1. 와이파이 QR (설정이 있을 때만) -> 2. 사진 QR (저장이 끝나면 나타남) -> 삭제 안내.
+    와이파이는 배출 연출 중에도 보여서, 스트립이 나오는 동안 미리 연결할 수 있다.
+    """
+    from share import wifi_qr_text
+    wifi_text = wifi_qr_text()
+    # 와이파이 QR과 사진 QR을 같은 버전(같은 점 개수)으로 만들어 크기를 맞춘다.
+    # 사진 주소가 아직 없을 때도 같은 길이의 주소로 버전을 정해 두어, 저장 전후로 크기가 바뀌지 않게 한다.
+    url = frame.share_url or "http://000.000.000.000:00000/p/XXXXXXXX"
+    versions = [v for v in (_qr_version(url), _qr_version(wifi_text) if wifi_text else None) if v]
+    version = max(versions) if versions else None
+    wifi = _qr(wifi_text, SHARE_QR_PX, version) if wifi_text else None
+    y = 74 if wifi is not None else 120
+    if wifi is not None:
+        _btext(d, (SHARE_X, y), "1. CONNECT WIFI", 15, SILVER, "mm")
+        d._image.paste(wifi, (SHARE_X - wifi.width // 2, y + 12))
+        y += 12 + wifi.width + 22
+    _btext(d, (SHARE_X, y), "2. SCAN TO SAVE" if wifi is not None else "SCAN TO SAVE", 15, SILVER, "mm")
+    photo = _qr(frame.share_url, SHARE_QR_PX, version) if (ready and frame.share_url) else None
+    ref = wifi if wifi is not None else _qr(url, SHARE_QR_PX, version)
+    box = ref.width if ref is not None else SHARE_QR_PX
+    top = y + 12
+    if photo is not None:
+        d._image.paste(photo, (SHARE_X - photo.width // 2, top))
+        box = photo.width
+    else:                                                 # 저장 중: 같은 크기의 빈 칸으로 자리만 잡아 둔다
+        d.rectangle((SHARE_X - box // 2, top, SHARE_X + box // 2, top + box), outline=LINE, width=2)
+        _btext(d, (SHARE_X, top + box // 2), "SAVING", 15, DIM, "mm")
+    return top + box                                      # 다음 글자를 놓을 높이
+
+
 _ui = {}
 
 
@@ -251,16 +330,20 @@ HEADER_TITLE = {State.HOME: "@Raspberry-Pi team", State.SELECT: "PHOTOBOOTH // S
                 State.LIVE: "PHOTOBOOTH // LIVE", State.COUNTDOWN: "PHOTOBOOTH // SHOOT",
                 State.FLASH: "PHOTOBOOTH // SHOOT", State.INTERVAL: "PHOTOBOOTH // SHOOT",
                 State.EJECT: "PHOTOBOOTH // PRINT ...", State.DONE: "PHOTOBOOTH // PRINT ..."}
+SHARE_TITLE = "PHOTOBOOTH // SAVE ..."                 # QR 공유 모드에서 배출·완료 화면 제목
 
 
 def _header(d, frame):
     """머리띠: 왼쪽은 화면 제목, 오른쪽은 장치 상태(초기 화면에는 없음). Figma Header 컴포넌트와 같은 배치."""
     cy = HEADER_H // 2 - 1
-    _btext(d, (24, cy), HEADER_TITLE.get(frame.state, "PHOTOBOOTH"), 30, TEXT, "lm")
+    title = HEADER_TITLE.get(frame.state, "PHOTOBOOTH")
+    if _share_mode() and frame.state in (State.EJECT, State.DONE):
+        title = SHARE_TITLE
+    _btext(d, (24, cy), title, 30, TEXT, "lm")
     if frame.state is State.HOME:
         return
     dev = frame.devices or {}
-    items = (("CAM", dev.get("camera_ok")), ("HAND", dev.get("hand_ok")), ("PRN", dev.get("printer_ok")))
+    items = (("CAM", dev.get("camera_ok")), ("HAND", dev.get("hand_ok")), ("QR" if _share_mode() else "PRN", dev.get("printer_ok")))
     x = BASE_W - 24
     for name, ok in reversed(items):
         label = f"{name}:{'OK' if ok else ('VIRT' if name == 'PRN' else 'OFF')}"
@@ -384,7 +467,7 @@ def _strip_steps(strip):
     """스트립을 '현상' 단계(하얗고 흐림 -> 선명) 6장으로 미리 만들어 둔다. 프레임마다 필터를 돌리지 않기 위해서다."""
     key = id(strip)
     if _strip_cache.get("key") != key:
-        base = ImageOps.contain(strip.convert("L"), STRIP_MAX, Image.LANCZOS).convert("RGB")
+        base = ImageOps.contain(strip.convert("RGB"), STRIP_MAX, Image.LANCZOS)
         steps = []
         for white, blur in ((0.95, 5), (0.8, 4), (0.6, 3), (0.35, 2), (0.15, 1), (0.0, 0)):
             im = base
@@ -435,22 +518,36 @@ def _draw_eject(d, frame, t):
                     d.rectangle((px, py, px + 2, py + 2), fill=c)
 
     # 왼쪽: 기계 로그 (Figma print_log: x=32, 줄 간격 28, 세로 가운데) / 오른쪽: 표시등 (Figma led_ready)
-    log = [("PRINT JOB START", 0.0), ("EJECT STRIP", 0.6), ("COMPLETE", EJECT_SLIDE + EJECT_DEVELOP)]
+    share = _share_mode()
+    log = [("SAVE PHOTO" if share else "PRINT JOB START", 0.0), ("EJECT STRIP", 0.6),
+           ("COMPLETE", EJECT_SLIDE + EJECT_DEVELOP)]
     for i, (line, at) in enumerate(log):
         if tt >= at:
             _btext(d, (32, 225 + i * 28), "> " + line, 15, SILVER, "lm")
     complete = done or tt >= EJECT_SLIDE + EJECT_DEVELOP
+    # 표시등: 프린터 모드는 Figma대로 오른쪽, 공유 모드는 오른쪽 열을 QR 순서에 쓰므로 왼쪽 로그 아래
+    lx, ly = (32, 330) if share else (617, 253)
     if complete:
-        d.rectangle((617, 249, 624, 256), fill=LED_OK)
-        _btext(d, (637, 253), "READY", 25, TEXT, "lm")
+        d.rectangle((lx, ly - 4, lx + 7, ly + 3), fill=LED_OK)
+        _btext(d, (lx + 20, ly), "READY", 25, TEXT, "lm")
     else:
         if _blink(tt, 4.0):
-            d.rectangle((617, 249, 624, 256), fill=LED_BUSY)
-        _btext(d, (637, 253), "PRINTING", 25, TEXT, "lm")
+            d.rectangle((lx, ly - 4, lx + 7, ly + 3), fill=LED_BUSY)
+        _btext(d, (lx + 20, ly), "SAVING" if share else "PRINTING", 25, TEXT, "lm")
+    if share:
+        bottom = _draw_share_steps(d, frame, complete)
+        if done:
+            if frame.share_url:
+                minutes = max(1, getattr(config, "SHARE_KEEP_SECONDS", 600) // 60)
+                _btext(d, (SHARE_X, bottom + 22), f"DELETED IN {minutes} MIN", 15, DIM, "mm")
+            if _blink(t, 1.0):
+                _btext(d, (SHARE_X, bottom + 46), "TOUCH TO FINISH", 15, DIM, "mm")
 
 
 def _draw_done(d, frame, t):
     _draw_eject(d, frame, t)
+    if _share_mode():                                     # 안내 글자는 _draw_share_steps 아래에 이미 그렸다
+        return
     _btext(d, (664, 300), "TAKE YOUR PHOTO", 15, SILVER, "mm")
     if _blink(t, 1.0):
         _btext(d, (664, 326), "TOUCH TO FINISH", 15, DIM, "mm")

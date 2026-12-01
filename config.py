@@ -32,7 +32,18 @@ COUNTDOWN_SECONDS = 3
 DEFAULT_MODE = 4                 # SPACE(또는 물리 버튼)로 넘어갈 때 쓰는 기본 모드: 1(1컷) 또는 4(4컷)
 FLASH_SECONDS = 0.12             # 촬영 순간 화면이 하얗게 번쩍이는 시간
 INTERVAL_SECONDS = 1.2           # 4컷에서 한 장 찍은 뒤 다음 카운트다운까지 쉬는 시간(찍힌 사진을 보여 줌)
-DONE_SECONDS = 10                # 인쇄가 끝난 뒤 초기 화면으로 돌아가기까지의 시간
+DONE_SECONDS = 45                # 완료 화면을 보여 주는 시간. QR을 찍을 시간을 준다
+
+# ---- 화면 ----
+SCREEN_SIZE = None               # 전체화면 해상도 (예: (800, 480)). None이면 자동으로 읽는다
+
+# ---- 사진 전달 ----
+OUTPUT_MODE = "share"            # "share"(QR로 휴대폰에 전달) / "print"(감열 프린터)
+SHARE_PORT = 8000                # 사진 페이지를 여는 웹 서버 포트
+SHARE_HOST = None                # 휴대폰이 접속할 주소. None이면 자동 (핫스팟을 켜면 보통 10.42.0.1)
+SHARE_KEEP_SECONDS = 600         # 사진을 보관하는 시간(초). 지나면 지운다
+WIFI_SSID = None                 # 핫스팟 이름. 비밀번호와 함께 config_local.py에 적는다 (저장소에 올리지 않음)
+WIFI_PASSWORD = None
 
 # ---- 프린터 ----
 PRINT_WIDTH = 384                # 58mm 감열 프린터의 가로 점 수(모델에 따라 다름, 사양서 확인)

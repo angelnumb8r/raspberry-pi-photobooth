@@ -76,32 +76,37 @@ def frame_windows(frame):
 def _footer(paper, top, n, stamp):
     width = paper.width
     d = ImageDraw.Draw(paper)
+    if paper.mode != "1":                                        # 컬러 스트립이면 흰 바탕에 검은 글자
+        d.rectangle((0, top, width, paper.height), fill="white")
     d.line((MARGIN, top + 6, width - MARGIN, top + 6), fill=0, width=2)
     d.text((MARGIN, top + 20), "PHOTOBOOTH", font=_font(16), fill=0)
     d.text((MARGIN, top + 44), stamp or time.strftime("%Y.%m.%d"), font=_font(8), fill=0)
     d.text((width - MARGIN, top + 44), f"{n} CUT", font=_font(8), fill=0, anchor="ra")
 
 
-def _compose_with_frame(photos, frame, stamp):
-    """프레임의 창마다 사진을 넣고, 그 위에 프레임(검정·흰 점)을 덮는다."""
+def _compose_with_frame(photos, frame, stamp, color=False):
+    """프레임의 창마다 사진을 넣고, 그 위에 프레임(검정·흰 점)을 덮는다.
+
+    color=False: 감열 프린터용 1비트 / color=True: QR 공유용 컬러(사진은 원래 색 그대로)
+    """
     n = len(photos)
-    paper = Image.new("1", (frame.width, frame.height + FOOTER), 1)
+    paper = Image.new("RGB" if color else "1", (frame.width, frame.height + FOOTER), "white" if color else 1)
     for photo, (x0, y0, x1, y1) in zip(photos, frame_windows(frame)):
         fitted = ImageOps.fit(photo.convert("RGB"), (x1 - x0, y1 - y0), Image.LANCZOS)
-        paper.paste(to_printable(fitted, x1 - x0), (x0, y0))
+        paper.paste(fitted if color else to_printable(fitted, x1 - x0), (x0, y0))
     ink = frame.convert("L").point(lambda v: 255 if v >= 128 else 0).convert("1")   # 프레임은 흑백 두 색
     mask = frame.getchannel("A").point(lambda a: 255 if a else 0)                   # 창(투명) 부분은 덮지 않음
-    paper.paste(ink, (0, 0), mask)
+    paper.paste(ink.convert(paper.mode), (0, 0), mask)
     _footer(paper, frame.height, n, stamp)
     return paper
 
 
-def compose_strip(photos, width=None, stamp=None):
-    """photos: PIL 이미지 목록(1장 또는 4장). 프린터 폭에 맞춘 1비트 이미지를 반환한다."""
+def compose_strip(photos, width=None, stamp=None, color=False):
+    """photos: PIL 이미지 목록(1장 또는 4장). 프린터 폭에 맞춘 1비트 이미지(color=True면 컬러)를 반환한다."""
     width = width or config.PRINT_WIDTH
     frame = _load_frame(len(photos), width)
     if frame is not None and len(frame_windows(frame)) == len(photos):
-        return _compose_with_frame(photos, frame, stamp)
+        return _compose_with_frame(photos, frame, stamp, color)
     inner = width - 2 * MARGIN
     cell_h = inner * RATIO[1] // RATIO[0]
     n = len(photos)

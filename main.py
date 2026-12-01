@@ -14,7 +14,7 @@ from button import Button
 from camera import Camera
 from filters import FilterBank
 from hand_gesture import HandGesture
-from printer import ThermalPrinter
+from share import make_output
 from render import FILTER_ORDER, hit_test, render
 
 
@@ -23,14 +23,17 @@ def main():
     parser.add_argument("--windowed", action="store_true")
     args = parser.parse_args()
 
-    camera, button, printer = Camera(), Button(), ThermalPrinter()
+    camera, button, printer = Camera(), Button(), make_output()
     gesture, filters = HandGesture(), FilterBank()
     booth = Booth(camera, button, printer, gesture, filters)
 
     # 시작할 때 무엇이 실제 장치이고 무엇이 대체(가상)인지 터미널에 알려 준다
     print(f"camera : {'USB camera' if camera.is_real else 'FAKE (no camera)'}")
     print(f"button : {'GPIO' if button.available else 'keyboard SPACE only'}")
-    print(f"printer: {'USB thermal printer' if printer.is_real else 'VIRTUAL (saves PNG to output/)'}")
+    if hasattr(printer, "last_url"):
+        print(f"share  : {'http://' + printer.host + ':' + str(printer.port) if printer.is_real else printer.error}")
+    else:
+        print(f"printer: {'USB thermal printer' if printer.is_real else 'VIRTUAL (saves PNG to output/)'}")
     print(f"hand   : {'ON' if gesture.available else 'OFF (' + str(gesture.error)[:80] + ')'}")
 
     root = tk.Tk()
@@ -65,6 +68,8 @@ def main():
         root.mainloop()
     finally:
         camera.close()
+        if hasattr(printer, "close"):
+            printer.close()                                      # 공유 서버를 끄고 남은 사진을 지운다
 
 
 if __name__ == "__main__":

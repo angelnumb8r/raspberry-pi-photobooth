@@ -228,6 +228,56 @@ def test_render():
     print(f"PASS render 8 states + eject frames (output/screen_*.png), 1080p {ms:.1f} ms/frame")
 
 
+def test_share():
+    """QR 공유: 컬러 스트립 저장 -> 웹 페이지/사진 접속 -> 없는 주소 거절 -> 보관 시간 후 삭제 -> 완료 화면 QR."""
+    import urllib.error
+    import urllib.request
+    from share import PhotoShare, wifi_qr_text
+    from strip import compose_strip
+    share = PhotoShare(port=0, out_dir="output/share_test", keep_seconds=600)    # port=0: 비어 있는 포트를 자동 선택
+    assert share.is_real, share.error
+    try:
+        strip = compose_strip([Image.open("tests/sample.jpg")] * 4, color=True)
+        assert strip.mode == "RGB" and strip.width == config.PRINT_WIDTH
+        path = share.print_image(strip)
+        assert os.path.exists(path) and share.last_url.startswith("http://")
+        token = share.last_url.rsplit("/", 1)[1]
+        base = f"http://127.0.0.1:{share.port}"
+        page = urllib.request.urlopen(f"{base}/p/{token}", timeout=3).read().decode("utf-8")
+        assert f"/i/{token}.jpg" in page
+        data = urllib.request.urlopen(f"{base}/i/{token}.jpg", timeout=3).read()
+        assert data[:2] == b"\xff\xd8", "JPEG가 아님"
+        for bad in ("/p/nothere", "/i/nothere.jpg", "/../config.py", "/"):
+            try:
+                urllib.request.urlopen(base + bad, timeout=3)
+                raise AssertionError(f"없는 주소가 열림: {bad}")
+            except urllib.error.HTTPError as e:
+                assert e.code == 404, (bad, e.code)
+        assert share.cleanup(now=time.time() + 601) == 1 and not os.path.exists(path)
+        try:
+            urllib.request.urlopen(f"{base}/p/{token}", timeout=3)
+            raise AssertionError("보관 시간이 지난 사진이 열림")
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+        # 와이파이 QR 문자열 (특수문자는 \로 감싼다)
+        old = (config.WIFI_SSID, config.WIFI_PASSWORD)
+        config.WIFI_SSID, config.WIFI_PASSWORD = "PHOTO;BOOTH", "pass:1234"
+        assert wifi_qr_text() == "WIFI:T:WPA;S:PHOTO\\;BOOTH;P:pass\\:1234;;", wifi_qr_text()
+        # 상태 머신과 연결: 완료 화면에 사진 주소가 실린다
+        booth = Booth(Camera(), Button(), share, StubGesture(), FilterBank())
+        t = 500.0
+        booth.handle(("primary",), t); booth.handle(("mode", 1), t); booth.handle(("primary",), t); booth.handle(("primary",), t)
+        f, t = run_until(booth, t, lambda f: f.state is State.DONE)
+        assert f.share_url.startswith("http://") and f.strip.mode == "RGB", f.share_url
+        render(f, (800, 480)).save("output/screen_done_share.png")
+        booth.handle(("primary",), t)
+        assert booth.tick(t).share_url == "", "다음 사람에게 이전 사진 주소가 남음"
+        config.WIFI_SSID, config.WIFI_PASSWORD = old
+    finally:
+        share.close()
+    print("PASS share: 컬러 스트립 저장, 사진 페이지·이미지 접속, 없는 주소 404, 보관 시간 후 삭제, 완료 화면 QR")
+
+
 def test_mediapipe_api():
     from mediapipe.tasks import python as mp_python
     from mediapipe.tasks.python import vision
@@ -241,5 +291,5 @@ def test_mediapipe_api():
 
 if __name__ == "__main__":
     test_count_fingers(); test_stabilizer(); test_filters_and_print()
-    test_state_machine(); test_hit_test(); test_render(); test_mediapipe_api()
+    test_state_machine(); test_hit_test(); test_render(); test_share(); test_mediapipe_api()
     print("ALL PASSED")

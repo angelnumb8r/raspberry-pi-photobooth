@@ -53,7 +53,8 @@ class Frame:
     shots_done: int = 0        # 지금까지 찍은 장수
     remaining: float = 0.0     # 카운트다운 남은 시간(초)
     thumbs: tuple = ()         # 찍은 사진의 작은 미리보기
-    strip: object = None       # 인쇄될 스트립(1비트 이미지)
+    strip: object = None       # 인쇄(또는 공유)될 스트립 이미지
+    share_url: str = ""        # QR 공유: 휴대폰에서 사진을 받을 주소 (저장이 끝난 뒤에 채워짐)
     notice: str = ""           # 오류/안내 (잠깐 표시)
     devices: dict = field(default_factory=dict)
 
@@ -80,6 +81,7 @@ class Booth:
         self._strip = None
         self._print_thread = None
         self._print_error = ""
+        self._share_url = ""
         self._notice, self._notice_until = "", 0.0
 
     # ---------- 내부 도구 ----------
@@ -112,7 +114,7 @@ class Booth:
 
     def _clear_session(self):
         """찍은 사진을 메모리에서 지운다 (다음 사람에게 이전 사진이 보이지 않게)."""
-        self._raw, self._strip = None, None
+        self._raw, self._strip, self._share_url = None, None, ""
         self._shots, self._thumbs = [], []
 
     def _start_session(self, now):
@@ -131,7 +133,7 @@ class Booth:
         if len(self._shots) < self.mode:
             self._go(State.INTERVAL, now)
             return
-        self._strip = compose_strip(self._shots)
+        self._strip = compose_strip(self._shots, color=getattr(self.printer, "wants_color", False))
         self._print_error = ""
         self._print_thread = threading.Thread(target=self._print_job, args=(self._strip,), daemon=True)
         self._print_thread.start()
@@ -140,6 +142,7 @@ class Booth:
     def _print_job(self, strip):
         try:
             self.printer.print_image(strip)
+            self._share_url = getattr(self.printer, "last_url", None) or ""   # QR 공유일 때만 값이 있다
         except Exception as e:
             self._print_error = f"PRINTER ERROR: {e}"
 
@@ -194,7 +197,8 @@ class Booth:
         remaining = max(0.0, config.COUNTDOWN_SECONDS - (now - self._t0)) if self.state is State.COUNTDOWN else 0.0
         return Frame(state=self.state, t=now - self._t0, image=image, filter_name=self.filter_name,
                      mode=self.mode, shots_done=len(self._shots), remaining=remaining,
-                     thumbs=tuple(self._thumbs), strip=self._strip, notice=notice, devices=self.devices)
+                     thumbs=tuple(self._thumbs), strip=self._strip, notice=notice, devices=self.devices,
+                     share_url=self._share_url)
 
     def _step(self, frame_bgr, now):
         """상태별 처리. 사진 칸에 보여 줄 이미지를 반환한다."""
